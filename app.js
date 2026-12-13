@@ -844,62 +844,78 @@ function addDxfPolylineR12(points, closed = true) {
 function generateDxf(models, version) {
   const gap = 8;
   const entities = [];
-  let yOffset = 0;
   let drawingMaxX = 0;
   let drawingMaxY = 0;
   let nextHandleValue = 15;
   const nextHandle = () => (nextHandleValue++).toString(16).toUpperCase();
   const isR12 = version === "AC1009";
-  for (const model of models) {
+  const measured = models.map((model) => {
     const { geometry } = model;
     const useToolpaths = exportMode === "toolpath" && Boolean(geometry.toolpaths);
     const exportContours = useToolpaths
       ? geometry.toolpaths
       : geometry.contours.map((contour) => ({ points: contour, closed: true }));
+    const circles = useToolpaths ? [] : geometry.circles;
     const points = exportContours.map((contour) => contour.points);
-    if (!useToolpaths) {
-      for (const circle of geometry.circles) {
-        points.push([
-          [circle.x - circle.r, circle.y - circle.r],
-          [circle.x + circle.r, circle.y + circle.r],
-        ]);
-      }
+    for (const circle of circles) {
+      points.push([
+        [circle.x - circle.r, circle.y - circle.r],
+        [circle.x + circle.r, circle.y + circle.r],
+      ]);
     }
     const xs = points.flatMap((contour) => contour.map(([x]) => x));
     const ys = points.flatMap((contour) => contour.map(([, y]) => y));
     const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
     const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    const shiftX = -minX;
-    const rowHeight = maxY - minY;
-    for (let copy = 0; copy < 2; copy++) {
-      const dx = shiftX + copy * (maxX - minX + gap);
-      drawingMaxX = Math.max(drawingMaxX, maxX + dx);
-      drawingMaxY = Math.max(drawingMaxY, maxY + yOffset - minY);
-      for (const contour of exportContours) {
-        const points = contour.points.map(([x, y]) => [x + dx, y + yOffset - minY]);
-        entities.push(isR12 ? addDxfPolylineR12(points, contour.closed) : addDxfPolyline(points, "9", nextHandle, contour.closed));
-      }
-      if (!useToolpaths) {
-        for (const circle of geometry.circles) {
-          entities.push(isR12 ? [
-            "0", "CIRCLE", "8", "CUT",
-            "10", formatNumber(circle.x + dx),
-            "20", formatNumber(circle.y + yOffset - minY),
-            "30", "0", "40", formatNumber(circle.r),
-          ] : [
-            "0", "CIRCLE", "5", nextHandle(), "330", "9",
-            "100", "AcDbEntity", "8", "CUT", "370", "0",
-            "100", "AcDbCircle",
-            "10", formatNumber(circle.x + dx),
-            "20", formatNumber(circle.y + yOffset - minY),
-            "30", "0", "40", formatNumber(circle.r),
-          ]);
-        }
-      }
+    return {
+      exportContours,
+      circles,
+      minX,
+      minY,
+      width: Math.max(...xs) - minX,
+      height: Math.max(...ys) - minY,
+    };
+  });
+  const [sidewall, ...inserts] = measured;
+  const insertRowHeight = Math.max(...inserts.map((part) => part.height));
+  const placements = [];
+  let insertsX = 0;
+  for (let copy = 0; copy < 2; copy++) {
+    placements.push({ part: sidewall, x: insertsX, y: 0 });
+    insertsX += sidewall.width + gap;
+  }
+  for (let row = 0; row < 2; row++) {
+    let x = insertsX;
+    const rowY = row * (insertRowHeight + gap);
+    for (const part of inserts) {
+      placements.push({ part, x, y: rowY + (insertRowHeight - part.height) / 2 });
+      x += part.width + gap;
     }
-    yOffset += rowHeight + gap;
+  }
+  for (const { part, x, y } of placements) {
+    const dx = x - part.minX;
+    const dy = y - part.minY;
+    drawingMaxX = Math.max(drawingMaxX, x + part.width);
+    drawingMaxY = Math.max(drawingMaxY, y + part.height);
+    for (const contour of part.exportContours) {
+      const points = contour.points.map(([px, py]) => [px + dx, py + dy]);
+      entities.push(isR12 ? addDxfPolylineR12(points, contour.closed) : addDxfPolyline(points, "9", nextHandle, contour.closed));
+    }
+    for (const circle of part.circles) {
+      entities.push(isR12 ? [
+        "0", "CIRCLE", "8", "CUT",
+        "10", formatNumber(circle.x + dx),
+        "20", formatNumber(circle.y + dy),
+        "30", "0", "40", formatNumber(circle.r),
+      ] : [
+        "0", "CIRCLE", "5", nextHandle(), "330", "9",
+        "100", "AcDbEntity", "8", "CUT", "370", "0",
+        "100", "AcDbCircle",
+        "10", formatNumber(circle.x + dx),
+        "20", formatNumber(circle.y + dy),
+        "30", "0", "40", formatNumber(circle.r),
+      ]);
+    }
   }
   if (isR12) {
     const lines = [

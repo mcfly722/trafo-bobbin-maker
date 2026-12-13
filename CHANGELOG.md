@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.14
+
+**DXF export layout: all parts in one row, side walls first**
+
+- **The exported parts are now placed left to right** — first the two side walls side by side, then the horizontal and vertical inserts as two pairs stacked one above the other, with the inserts in each pair centered on a common horizontal midline (previously each part type was duplicated side by side on its own row).
+
 ## v1.13
 
 **Export mode toggle: part contour or cutter toolpath**
